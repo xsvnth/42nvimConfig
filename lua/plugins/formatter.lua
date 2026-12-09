@@ -351,8 +351,9 @@ local function wrap_conds(lines, strs)
   local out, i, n = {}, 1, #lines
   while i <= n do
     local l = lines[i]
-    local ind = l:match("^(\t*)if%s*%(") or l:match("^(\t*)else if%s*%(") or l:match("^(\t*)while%s*%(")
-    if ind then
+    local raw_ind = l:match("^([\t ]*)if%s*%(") or l:match("^([\t ]*)else if%s*%(") or l:match("^([\t ]*)while%s*%(")
+    if raw_ind then
+      local ind = raw_ind:match("^\t*")
       local depth, j, parts = pdelta(l), i, { l }
       while depth > 0 and j < n do
         j = j + 1
@@ -380,12 +381,17 @@ local function wrap_conds(lines, strs)
       segs[#segs + 1] = grouped:sub(pos)
 
       if #segs > 1 then
-        local cont = ind .. "\t"
+        -- open-paren depth at the start of each segment
+        local depths, d = {}, 0
+        for k, s in ipairs(segs) do
+          depths[k] = d
+          d = d + pdelta(s)
+        end
         local cur = ind .. segs[1]
         for k = 2, #segs do
           if vwidth(cur .. " " .. segs[k], strs) > 80 then
             out[#out + 1] = cur
-            cur = cont .. segs[k]
+            cur = ind .. string.rep("\t", math.max(depths[k], 1)) .. segs[k]
           else
             cur = cur .. " " .. segs[k]
           end
@@ -441,6 +447,25 @@ local function fix_else(lines)
   return lines
 end
 
+-- Continuation lines (|| and &&) get one tab per open parenthesis
+local function fix_continuation_tabs(lines)
+  local out, depth, base = {}, 0, ""
+  for _, l in ipairs(lines) do
+    if depth > 0 and l:match("^%s*[|&]") then
+      local content = l:gsub("^%s+", "")
+      l = base .. string.rep("\t", depth) .. content
+    elseif depth == 0 then
+      base = l:match("^\t*") or ""
+    end
+    depth = depth + pdelta(l)
+    if depth < 0 then
+      depth = 0
+    end
+    out[#out + 1] = l
+  end
+  return out
+end
+
 return {
   "stevearc/conform.nvim",
   opts = {
@@ -468,6 +493,7 @@ return {
                 ol = wrap_conds(ol, strs)
                 ol = split_else(ol)
                 ol = fix_else(ol)
+                ol = fix_continuation_tabs(ol)
                 local o = table.concat(ol, "\n"):gsub("__S(%d+)__", function(k)
                   return strs[tonumber(k)]
                 end)
